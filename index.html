@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CyberMonster - 单词秘境</title>
+    <style>
+        :root {
+            --neon-purple: #bc13fe;
+            --neon-pink: #ff00de;
+            --neon-blue: #00d2ff;
+            --bg-dark: #0a0016;
+        }
+
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            background-color: var(--bg-dark);
+            font-family: 'Segoe UI', 'PingFang SC', sans-serif;
+            overflow: hidden; color: white;
+        }
+
+        #game-container { position: relative; width: 100vw; height: 100vh; }
+        canvas { position: absolute; top: 0; left: 0; display: block; }
+
+        /* UI 顶栏 */
+        #ui-header {
+            position: absolute; top: 0; width: 100%; padding: 20px;
+            display: flex; justify-content: space-around; align-items: center;
+            z-index: 10; pointer-events: none;
+        }
+
+        .stat-box { font-size: 1.1rem; text-shadow: 0 0 10px var(--neon-blue); font-weight: bold; }
+
+        #progress-container {
+            width: 300px; height: 10px; background: rgba(255, 255, 255, 0.1);
+            border-radius: 5px; border: 1px solid var(--neon-purple); overflow: hidden;
+        }
+        #progress-bar { width: 0%; height: 100%; background: var(--neon-pink); box-shadow: 0 0 15px var(--neon-pink); transition: width 0.3s; }
+
+        /* 初始面板 - 单词表和难度选择 */
+        #study-overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(10, 0, 22, 0.95);
+            display: flex; justify-content: center; align-items: center; z-index: 200;
+        }
+
+        .panel {
+            background: #1a0033; border: 2px solid var(--neon-purple);
+            padding: 30px; border-radius: 20px; width: 500px;
+            box-shadow: 0 0 50px var(--neon-purple); text-align: center;
+        }
+
+        .word-grid {
+            display: grid; grid-template-columns: 1fr 1fr;
+            gap: 12px; margin: 20px 0; padding: 15px;
+            background: rgba(0,0,0,0.3); border-radius: 10px;
+            max-height: 250px; overflow-y: auto; text-align: left;
+        }
+        .word-item { border-bottom: 1px solid rgba(188, 19, 254, 0.2); padding: 4px 0; }
+
+        /* 难度按钮 */
+        .diff-container { display: flex; justify-content: center; gap: 10px; margin: 20px 0; }
+        .diff-btn {
+            background: transparent; border: 1px solid var(--neon-blue);
+            color: var(--neon-blue); padding: 8px 20px; border-radius: 5px;
+            cursor: pointer; font-weight: bold; flex: 1; transition: 0.3s;
+        }
+        .diff-btn.active { background: var(--neon-blue); color: #000; box-shadow: 0 0 15px var(--neon-blue); }
+
+        .start-btn {
+            background: var(--neon-purple); color: white; border: none;
+            padding: 15px 40px; font-size: 1.3rem; border-radius: 10px;
+            cursor: pointer; font-weight: bold; box-shadow: 0 0 20px var(--neon-purple);
+            width: 100%; margin-top: 10px;
+        }
+
+        /* 输入框 */
+        #input-area {
+            position: absolute; bottom: 40px; left: 50%;
+            transform: translateX(-50%); z-index: 50; display: none;
+        }
+        #word-input {
+            background: rgba(0, 0, 0, 0.7); border: 2px solid var(--neon-pink);
+            color: white; font-size: 2rem; text-align: center;
+            padding: 10px 20px; outline: none; width: 350px; border-radius: 15px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="bgCanvas"></canvas>
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-header">
+        <div class="stat-box">KILLED: <span id="hit-count">0</span></div>
+        <div id="progress-container"><div id="progress-bar"></div></div>
+        <div class="stat-box">MISSED: <span id="miss-count">0</span></div>
+    </div>
+
+    <div id="input-area">
+        <input type="text" id="word-input" placeholder="输入并回车..." autocomplete="off">
+    </div>
+
+    <!-- 单词看板与开始界面 -->
+    <div id="study-overlay">
+        <div class="panel">
+            <h2 style="color: var(--neon-pink); margin-top:0;">👾 怪物词库预习</h2>
+            <div id="word-list-display" class="word-grid">
+                <!-- 单词表会自动注入这里 -->
+            </div>
+            
+            <p style="color: var(--neon-blue); font-size: 0.9rem; margin-bottom: 10px;">选择难度级别</p>
+            <div class="diff-container">
+                <button class="diff-btn" onclick="setDiff(0.4, this)">简单</button>
+                <button class="diff-btn active" onclick="setDiff(0.8, this)">中等</button>
+                <button class="diff-btn" onclick="setDiff(1.5, this)">困难</button>
+            </div>
+            <button class="start-btn" onclick="startGame()">开始清除怪兽</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const bgCanvas = document.getElementById('bgCanvas');
+    const bCtx = bgCanvas.getContext('2d');
+    const gameCanvas = document.getElementById('gameCanvas');
+    const gCtx = gameCanvas.getContext('2d');
+    const wordInput = document.getElementById('word-input');
+    
+    // 基础配置
+    const juniorWords = [
+        { en: "apple", zh: "苹果" }, { en: "bird", zh: "小鸟" },
+        { en: "cake", zh: "蛋糕" }, { en: "desk", zh: "课桌" },
+        { en: "egg", zh: "鸡蛋" }, { en: "fish", zh: "小鱼" },
+        { en: "gift", zh: "礼物" }, { en: "home", zh: "家园" },
+        { en: "ice", zh: "冰块" }, { en: "jump", zh: "跳跃" }
+    ];
+
+    let gameSpeed = 0.8;
+    let gridOffset = 0;
+    let monsters = [];
+    let lasers = [];
+    let hitCount = 0;
+    let missCount = 0;
+    let totalProcessed = 0;
+    let wordsSpawned = 0;
+    let gameActive = false;
+
+    // 初始化：填充单词表
+    const listDisplay = document.getElementById('word-list-display');
+    listDisplay.innerHTML = juniorWords.map(w => 
+        `<div class="word-item"><b style="color:var(--neon-blue)">${w.en}</b></div>
+         <div class="word-item">${w.zh}</div>`
+    ).join('');
+
+    function resize() {
+        bgCanvas.width = gameCanvas.width = window.innerWidth;
+        bgCanvas.height = gameCanvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function setDiff(speed, btn) {
+        gameSpeed = speed;
+        document.querySelectorAll('.diff-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+    }
+
+    // 绘制 3D 霓虹网格
+    function drawGrid() {
+        bCtx.fillStyle = '#0a0016';
+        bCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+        
+        const horizon = bgCanvas.height * 0.4;
+        const w = bgCanvas.width;
+        const h = bgCanvas.height;
+
+        // 垂直线 (透视)
+        bCtx.strokeStyle = 'rgba(188, 19, 254, 0.3)';
+        for (let i = -w; i < w * 2; i += 80) {
+            bCtx.beginPath();
+            bCtx.moveTo(w / 2, horizon);
+            bCtx.lineTo(i, h);
+            bCtx.stroke();
+        }
+
+        // 水平滚动线
+        gridOffset += (gameSpeed * 5);
+        if (gridOffset > 100) gridOffset = 0;
+
+        for (let i = 0; i < h - horizon; i += 40) {
+            let y = horizon + i + gridOffset;
+            if (y > h) continue;
+            let opacity = (i / (h - horizon));
+            bCtx.strokeStyle = `rgba(188, 19, 254, ${opacity})`;
+            bCtx.beginPath();
+            bCtx.moveTo(0, y);
+            bCtx.lineTo(w, y);
+            bCtx.stroke();
+        }
+    }
+
+    // 怪兽类 (Goomba风格)
+    class Monster {
+        constructor(wordObj) {
+            this.word = wordObj.en;
+            this.zh = wordObj.zh;
+            this.x = Math.random() * (gameCanvas.width - 200) + 100;
+            this.y = -80;
+            this.isDead = false;
+        }
+
+        draw() {
+            gCtx.save();
+            gCtx.translate(this.x, this.y);
+            
+            // 身体绘制
+            gCtx.shadowBlur = 15;
+            gCtx.shadowColor = "#bc13fe";
+            gCtx.fillStyle = "#4a0082";
+            
+            // 头部蘑菇状
+            gCtx.beginPath();
+            gCtx.moveTo(-40, 20);
+            gCtx.quadraticCurveTo(-50, -40, 0, -50);
+            gCtx.quadraticCurveTo(50, -40, 40, 20);
+            gCtx.closePath();
+            gCtx.fill();
+            gCtx.strokeStyle = "#bc13fe";
+            gCtx.lineWidth = 2;
+            gCtx.stroke();
+
+            // 眼睛
+            gCtx.fillStyle = "white";
+            gCtx.fillRect(-15, -20, 8, 15);
+            gCtx.fillRect(7, -20, 8, 15);
+            gCtx.fillStyle = "black";
+            gCtx.fillRect(-12, -12, 4, 4);
+            gCtx.fillRect(10, -12, 4, 4);
+
+            // 中文
+            gCtx.shadowBlur = 0;
+            gCtx.fillStyle = "#fff";
+            gCtx.font = "bold 20px sans-serif";
+            gCtx.textAlign = "center";
+            gCtx.fillText(this.zh, 0, 50);
+            
+            gCtx.restore();
+        }
+
+        update() {
+            this.y += gameSpeed;
+            if (this.y > gameCanvas.height - 80) {
+                this.isDead = true;
+                missCount++;
+                totalProcessed++;
+                updateUI();
+            }
+        }
+    }
+
+    // 激光类
+    class Laser {
+        constructor(tx, ty) {
+            this.tx = tx; this.ty = ty;
+            this.life = 15;
+        }
+        draw() {
+            gCtx.beginPath();
+            gCtx.moveTo(gameCanvas.width / 2, gameCanvas.height - 20);
+            gCtx.lineTo(this.tx, this.ty);
+            gCtx.strokeStyle = "#00d2ff";
+            gCtx.lineWidth = this.life / 2;
+            gCtx.shadowBlur = 10;
+            gCtx.shadowColor = "#00d2ff";
+            gCtx.stroke();
+            this.life -= 2;
+        }
+    }
+
+    function updateUI() {
+        document.getElementById('hit-count').innerText = hitCount;
+        document.getElementById('miss-count').innerText = missCount;
+        const progress = (totalProcessed / juniorWords.length) * 100;
+        document.getElementById('progress-bar').style.width = progress + '%';
+    }
+
+    function startGame() {
+        document.getElementById('study-overlay').style.display = 'none';
+        document.getElementById('input-area').style.display = 'block';
+        gameActive = true;
+        wordInput.focus();
+        
+        // 动态生成频率也随难度调整
+        const spawnInterval = gameSpeed > 1 ? 1200 : (gameSpeed < 0.5 ? 3000 : 2000);
+
+        const spawner = setInterval(() => {
+            if (wordsSpawned < juniorWords.length && gameActive) {
+                monsters.push(new Monster(juniorWords[wordsSpawned]));
+                wordsSpawned++;
+            } else {
+                clearInterval(spawner);
+            }
+        }, spawnInterval);
+
+        requestAnimationFrame(gameLoop);
+    }
+
+    // 监听输入
+    wordInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            const input = wordInput.value.toLowerCase().trim();
+            const target = monsters.find(m => m.word === input && !m.isDead);
+            if (target) {
+                lasers.push(new Laser(target.x, target.y));
+                target.isDead = true;
+                hitCount++;
+                totalProcessed++;
+                updateUI();
+            }
+            wordInput.value = '';
+        }
+    });
+
+    function gameLoop() {
+        drawGrid(); // 绘制3D背景
+        gCtx.clearRect(0, 0, gameCanvas.width, gameCanvas.height);
+
+        if (gameActive) {
+            // 绘制底座炮台
+            gCtx.fillStyle = "#00d2ff";
+            gCtx.shadowBlur = 15;
+            gCtx.shadowColor = "#00d2ff";
+            gCtx.fillRect(gameCanvas.width / 2 - 30, gameCanvas.height - 20, 60, 20);
+
+            // 更新怪兽
+            for (let i = monsters.length - 1; i >= 0; i--) {
+                monsters[i].update();
+                monsters[i].draw();
+                if (monsters[i].isDead) monsters.splice(i, 1);
+            }
+
+            // 更新激光
+            for (let i = lasers.length - 1; i >= 0; i--) {
+                lasers[i].draw();
+                if (lasers[i].life <= 0) lasers.splice(i, 1);
+            }
+
+            // 检查结束
+            if (totalProcessed === juniorWords.length && lasers.length === 0) {
+                gameActive = false;
+                setTimeout(() => {
+                    alert(`训练结束!\n击杀怪兽: ${hitCount}\n逃跑怪兽: ${missCount}`);
+                    location.reload();
+                }, 800);
+            }
+        }
+        requestAnimationFrame(gameLoop);
+    }
+
+    // 默认执行背景预览动画
+    requestAnimationFrame(gameLoop);
+
+</script>
+</body>
+</html>
